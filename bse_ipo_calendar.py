@@ -18,7 +18,7 @@ import re
 import sys
 import json
 import random
-import time
+from time import sleep
 import hashlib
 from datetime import datetime, date, time, timedelta
 from zoneinfo import ZoneInfo
@@ -168,7 +168,7 @@ def fetch_trading_days(session: requests.Session, purchase_days: list[date]) -> 
                     f"[提示] 交易日历请求失败，第 {attempt} 次重试（{month}）：{exc}",
                     file=sys.stderr,
                 )
-                time.sleep(attempt)
+                sleep(attempt)
         resp.raise_for_status()
         try:
             payload = resp.json()
