@@ -5,9 +5,12 @@
 
 抓取北京证券交易所（北交所）最新 10 只新股的申购日与上市日，
 生成标准 .ics 日历文件，供 iPhone / Google 日历订阅，实现打新日程自动提醒。
+同时按交易所交易日历，为每只新股生成 T 日缴款提醒、T+1 日回款预告、T+2 日回款确认。
 
-数据源：https://www.bse.cn/newShareController/infoResult.do （JSONP 接口，
-北交所官网「公开发行日历」页面 https://www.bse.cn/issue/issue_calendar.html 使用的同一接口）
+数据源：
+- 新股数据：https://www.bse.cn/newShareController/infoResult.do （JSONP 接口，
+  北交所官网「公开发行日历」页面 https://www.bse.cn/issue/issue_calendar.html 使用的同一接口）
+- 交易日历：深交所官网月度交易日历接口（见 TRADING_CALENDAR_URL）
 依赖：requests、icalendar
 """
 
@@ -25,6 +28,9 @@ from icalendar import Calendar, Event, Alarm
 # 可调参数
 # ---------------------------------------------------------------------------
 API_URL = "https://www.bse.cn/newShareController/infoResult.do"
+TRADING_CALENDAR_URL = (
+    "https://www.szse.cn/api/report/exchange/onepersistenthour/monthList"
+)
 PAGE_SIZE = 20            # 每页条数（接口默认 20）
 LATEST_COUNT = 10         # 只保留最新的 N 只新股
 TIMEOUT = 15              # 网络请求超时（秒）
@@ -39,6 +45,16 @@ PURCHASE_END = time(9, 0)
 LISTING_START = time(9, 30)
 LISTING_END = time(10, 0)
 
+# 缴款 / 回款提醒时间（北京时间）：T 日 17:00、T+1 日 17:00、T+2 日 8:30
+PAYMENT_REMINDER_TIME = time(17, 0)
+REFUND_EVE_REMINDER_TIME = time(17, 0)
+REFUND_DAY_REMINDER_TIME = time(8, 30)
+REMINDER_DURATION = timedelta(minutes=15)
+
+PAYMENT_REMINDER_TEXT = "明天北交所打新-缴款，注意自动划款路径。"
+REFUND_EVE_REMINDER_TEXT = "明天北交所打新回款，普通三方交收需要在9点前完成划款。"
+REFUND_DAY_REMINDER_TEXT = "请查询北交所回款，9点前完成普通三方交收，并确认到账。"
+
 # 顶格资金估算系数：单账户申购上限约为初始发行量的 5%
 CAP_RATIO = 0.05
 
@@ -49,6 +65,11 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
     ),
     "Referer": "https://www.bse.cn/issue/issue_calendar.html",
+}
+
+# 深交所交易日历接口要求的来源页
+TRADING_CALENDAR_HEADERS = {
+    "Referer": "https://www.szse.cn/aboutus/calendar/",
 }
 
 
@@ -105,6 +126,58 @@ def fetch_latest_stocks(session: requests.Session) -> list:
 
     content = last.get("content", []) or []
     return content[-LATEST_COUNT:]
+
+
+# ---------------------------------------------------------------------------
+# 交易日历（深交所官网）
+# ---------------------------------------------------------------------------
+def _month_key(day: date, offset: int) -> str:
+    """返回 day 所在月份往后偏移 offset 个月的 YYYY-MM。"""
+    index = day.year * 12 + (day.month - 1) + offset
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def fetch_trading_days(session: requests.Session, purchase_days: list[date]) -> set[date]:
+    """
+    抓取深交所官网月度交易日历，返回打新日所在月及后续两个月内的全部交易日。
+
+    接口每天一条记录，jybz == "1" 表示交易日，jybz == "0" 表示周末/节假日。
+    每个月都要有数据且至少包含一个交易日，否则抛错，绝不按自然日猜测顺延结果。
+    """
+    months = sorted({_month_key(day, offset) for day in purchase_days for offset in range(3)})
+    trading_days: set[date] = set()
+    for month in months:
+        resp = session.get(
+            TRADING_CALENDAR_URL,
+            params={"month": month},
+            headers=TRADING_CALENDAR_HEADERS,
+            timeout=TIMEOUT,
+        )
+        resp.raise_for_status()
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise ValueError(f"交易日历接口返回非 JSON（{month}）") from exc
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or not rows:
+            raise ValueError(f"交易日历缺少 {month} 的数据")
+        month_days = {
+            date.fromisoformat(row["jyrq"])
+            for row in rows
+            if isinstance(row, dict) and str(row.get("jybz")) == "1"
+        }
+        if not month_days:
+            raise ValueError(f"交易日历 {month} 没有交易日数据")
+        trading_days.update(month_days)
+    return trading_days
+
+
+def next_trading_days(day: date, count: int, trading_days: set[date]) -> list[date]:
+    """返回 day 之后（不含 day）的 count 个交易日；日历数据不足时抛错。"""
+    later = sorted(d for d in trading_days if d > day)
+    if len(later) < count:
+        raise ValueError(f"交易日历不足：无法确定 {day.isoformat()} 之后的 {count} 个交易日")
+    return later[:count]
 
 
 # ---------------------------------------------------------------------------
@@ -206,10 +279,68 @@ def build_listing_event(stock: dict, day: date) -> Event:
     return event
 
 
-def _new_timed_event(title: str, start: datetime, end: datetime, desc: str) -> Event:
+def _reminder_text(base_text: str, from_day: date, target_day: date) -> str:
+    """
+    生成提醒文案：target_day 就是 from_day 的次日时保留原文“明天”；
+    若中间隔着周末/节假日（target_day 不是次日），把“明天”换成具体日期，
+    避免周五 17:00 还提示“明天缴款/回款”造成误解。
+    """
+    if target_day == from_day + timedelta(days=1):
+        return base_text
+    return base_text.replace(
+        "明天", f"下一交易日（{target_day.month}月{target_day.day}日）", 1
+    )
+
+
+def build_reminder_events(stock: dict, purchase_day: date, trading_days: set[date]) -> list[Event]:
+    """
+    按交易所交易日历生成三条缴款/回款提醒事件：
+    - T 日 17:00：提醒 T+1 日缴款
+    - T+1 日 17:00：提醒 T+2 日回款
+    - T+2 日 8:30：提醒当天查询回款并确认到账
+    T+1、T+2 是 T 之后的第 1、2 个交易日，遇周末/节假日自动顺延。
+    """
+    name = stock.get("stockName", "未知")
+    code = pick_code(stock)
+    if purchase_day not in trading_days:
+        raise ValueError(f"{name}({code}) 的申购日 {purchase_day.isoformat()} 不是交易日历中的交易日")
+    t1, t2 = next_trading_days(purchase_day, 2, trading_days)
+
+    payment_text = _reminder_text(PAYMENT_REMINDER_TEXT, purchase_day, t1)
+    refund_eve_text = _reminder_text(REFUND_EVE_REMINDER_TEXT, t1, t2)
+    reminders = [
+        ("payment", purchase_day, PAYMENT_REMINDER_TIME, payment_text),
+        ("refund-eve", t1, REFUND_EVE_REMINDER_TIME, refund_eve_text),
+        ("refund-day", t2, REFUND_DAY_REMINDER_TIME, REFUND_DAY_REMINDER_TEXT),
+    ]
+    events: list[Event] = []
+    for phase, day, at, message in reminders:
+        start = datetime.combine(day, at, tzinfo=TZ)
+        end = start + REMINDER_DURATION
+        desc = f"{name}({code})\n{message}"
+        event = _new_timed_event(
+            message,
+            start,
+            end,
+            desc,
+            uid_key=f"reminder|{phase}|{name}|{code}|{day.isoformat()}",
+        )
+        # 事件开始时立即弹出提醒（手机日历本地通知）
+        _add_alarm(event, timedelta(0), message)
+        events.append(event)
+    return events
+
+
+def _new_timed_event(
+    title: str,
+    start: datetime,
+    end: datetime,
+    desc: str,
+    uid_key: str | None = None,
+) -> Event:
     """创建一个定时事件（DTSTART/DTEND 为带时区的 datetime）。"""
     event = Event()
-    event.add("uid", make_uid(title, start.date()))
+    event.add("uid", make_uid(uid_key or title, start.date()))
     event.add("summary", title)
     event.add("description", desc)
     event.add("dtstart", start)             # 带 tzinfo 的 datetime => 定时事件
@@ -230,8 +361,8 @@ def _add_alarm(event: Event, trigger: timedelta, text: str) -> None:
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-def build_calendar(stocks: list) -> Calendar:
-    """根据新股列表生成日历对象。"""
+def build_calendar(stocks: list, trading_days: set[date]) -> Calendar:
+    """根据新股列表与交易所交易日历生成日历对象。"""
     cal = Calendar()
     cal.add("prodid", "-//BeijiaosuoIPO//bse_ipo_calendar//CN")
     cal.add("version", "2.0")
@@ -246,6 +377,8 @@ def build_calendar(stocks: list) -> Calendar:
         # 日期为 null 的事件自动跳过，不报错
         if purchase_day:
             cal.add_component(build_purchase_event(stock, purchase_day))
+            for reminder in build_reminder_events(stock, purchase_day, trading_days):
+                cal.add_component(reminder)
         if listing_day:
             cal.add_component(build_listing_event(stock, listing_day))
 
@@ -287,7 +420,26 @@ def main() -> int:
 
     print_summary(stocks)
 
-    cal = build_calendar(stocks)
+    purchase_days = [
+        day for day in (to_date(stock.get("purchaseDate")) for stock in stocks) if day
+    ]
+    trading_days: set[date] = set()
+    if purchase_days:
+        try:
+            trading_days = fetch_trading_days(session, purchase_days)
+        except requests.RequestException as exc:
+            print(f"[错误] 交易日历网络请求失败：{exc}", file=sys.stderr)
+            return 1
+        except (ValueError, KeyError, TypeError) as exc:
+            print(f"[错误] 交易日历数据解析失败：{exc}", file=sys.stderr)
+            return 1
+        print(f"交易日历：已获取 {len(trading_days)} 个交易日。")
+
+    try:
+        cal = build_calendar(stocks, trading_days)
+    except ValueError as exc:
+        print(f"[错误] 生成日历失败：{exc}", file=sys.stderr)
+        return 1
     with open(OUTPUT_FILE, "wb") as fp:
         fp.write(cal.to_ical())
 
