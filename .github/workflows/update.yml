@@ -9,12 +9,19 @@ on:
 permissions:
   contents: write           # 允许提交回仓库
 
+# 同一时间只跑一个更新任务，后来的排队等待，避免并发 push 互相覆盖
+concurrency:
+  group: update-calendar
+  cancel-in-progress: false
+
 jobs:
   update-calendar:
     runs-on: ubuntu-latest
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
+        with:
+          ref: main          # 排队后取最新 main，避免基于过期提交 push 被拒
 
       - name: 安装 Python 3.12
         uses: actions/setup-python@v5
