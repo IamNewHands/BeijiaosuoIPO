@@ -2,19 +2,19 @@ BeijiaosuoIPO — 需求文档（requirement.md）
 1. 项目概述
 构建一个自动化程序，每天抓取北京证券交易所（北交所）最新的新股发行数据，提取申购日与上市日，生成标准 .ics 日历文件。通过 GitHub Actions 定时运行、GitHub Pages 托管，供 iPhone 日历和 Google 日历订阅，实现打新日程的自动提醒。
 
-目标仓库：https://github.com/jhang3321/BeijiaosuoIPO.git
+目标仓库：https://github.com/IamNewHands/BeijiaosuoIPO.git
 运行方式：GitHub Actions 定时任务（无需本地服务器常开）
 托管方式：GitHub Pages（提供稳定订阅 URL）
 
 2. 数据源（已实测验证）
 2.1 接口地址
-https://www.bseinfo.net/newShareController/infoResult.do
+https://www.bse.cn/newShareController/infoResult.do
 2.2 请求方式
 GET 请求，参数：
 参数值说明callbackcbJSONP 回调名，可任意page从 0 开始的页码见 2.5 分页方向pageSize20每页条数
 2.3 必需请求头
 User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36
-Referer: https://www.bseinfo.net/newshare/listofissues.html
+Referer: https://www.bse.cn/issue/issue_calendar.html
 2.4 返回格式（JSONP）
 返回内容是 JSONP，即 JSON 外包一层回调函数：cb([{...}])。必须先用正则剥离外壳再解析。
 
@@ -126,9 +126,9 @@ pip install requests icalendar
 需包含：
 
 项目用途与数据源说明
-推送到 https://github.com/jhang3321/BeijiaosuoIPO.git 的操作步骤
+推送到 https://github.com/IamNewHands/BeijiaosuoIPO.git 的操作步骤
 在仓库 Settings 开启 GitHub Pages（main 分支 / root）的步骤
-生成的订阅地址：https://jhang3321.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
+生成的订阅地址：https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 iPhone 订阅步骤：设置 → 日历 → 账户 → 添加账户 → 其他 → 添加已订阅的日历 → 粘贴地址
 Google 日历订阅步骤：其他日历 → 从网址 → 粘贴地址（注明 Google 刷新较慢，iPhone 体验更好）
 脚本可调参数说明

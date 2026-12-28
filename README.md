@@ -11,7 +11,7 @@
 
 ## 数据源
 
-- 接口：`https://www.bseinfo.net/newShareController/infoResult.do`（JSONP）
+- 接口：`https://www.bse.cn/newShareController/infoResult.do`（JSONP；北交所官网[公开发行日历](https://www.bse.cn/issue/issue_calendar.html)页面调用的同一接口）
 - 抓取范围：最新 **10** 只新股（数据按时间升序排列，最新数据在最后一页）
 - 字段说明：申购日 `purchaseDate`、上市日 `enterPremiumDate`（北交所对上市日的命名）、发行价 `issuePrice`、市盈率 `peRatio`、初始发行量 `initialIssueAmount`
 
@@ -37,7 +37,7 @@ python bse_ipo_calendar.py
    git add .
    git commit -m "init: 北交所打新日历"
    git branch -M main
-   git remote add origin https://github.com/jhang3321/BeijiaosuoIPO.git
+   git remote add origin https://github.com/IamNewHands/BeijiaosuoIPO.git
    git push -u origin main
    ```
 
@@ -54,7 +54,7 @@ python bse_ipo_calendar.py
 4. 稍等片刻，订阅地址即可访问：
 
    ```
-   https://jhang3321.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
+   https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
    ```
 
 ## 订阅日历
@@ -64,7 +64,7 @@ python bse_ipo_calendar.py
 **设置 → 日历 → 账户 → 添加账户 → 其他 → 添加已订阅的日历**，粘贴订阅地址：
 
 ```
-https://jhang3321.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
+https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 ```
 
 ### Google 日历

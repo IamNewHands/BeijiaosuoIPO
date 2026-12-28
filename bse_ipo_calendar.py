@@ -6,7 +6,8 @@
 抓取北京证券交易所（北交所）最新 10 只新股的申购日与上市日，
 生成标准 .ics 日历文件，供 iPhone / Google 日历订阅，实现打新日程自动提醒。
 
-数据源：https://www.bseinfo.net/newShareController/infoResult.do （JSONP 接口）
+数据源：https://www.bse.cn/newShareController/infoResult.do （JSONP 接口，
+北交所官网「公开发行日历」页面 https://www.bse.cn/issue/issue_calendar.html 使用的同一接口）
 依赖：requests、icalendar
 """
 
@@ -23,7 +24,7 @@ from icalendar import Calendar, Event, Alarm
 # ---------------------------------------------------------------------------
 # 可调参数
 # ---------------------------------------------------------------------------
-API_URL = "https://www.bseinfo.net/newShareController/infoResult.do"
+API_URL = "https://www.bse.cn/newShareController/infoResult.do"
 PAGE_SIZE = 20            # 每页条数（接口默认 20）
 LATEST_COUNT = 10         # 只保留最新的 N 只新股
 TIMEOUT = 15              # 网络请求超时（秒）
@@ -47,7 +48,7 @@ HEADERS = {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
     ),
-    "Referer": "https://www.bseinfo.net/newshare/listofissues.html",
+    "Referer": "https://www.bse.cn/issue/issue_calendar.html",
 }
 
 
