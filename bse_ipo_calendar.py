@@ -18,6 +18,7 @@ import re
 import sys
 import json
 import random
+import time
 import hashlib
 from datetime import datetime, date, time, timedelta
 from zoneinfo import ZoneInfo
@@ -148,13 +149,26 @@ def fetch_trading_days(session: requests.Session, purchase_days: list[date]) -> 
     months = sorted({_month_key(day, offset) for day in purchase_days for offset in range(3)})
     trading_days: set[date] = set()
     for month in months:
-        resp = session.get(
-            TRADING_CALENDAR_URL,
-            # random 是缓存破坏参数：深交所 CDN 对无 random 的请求可能直接 reset 连接
-            params={"month": month, "random": f"{random.random():.16f}"},
-            headers=TRADING_CALENDAR_HEADERS,
-            timeout=TIMEOUT,
-        )
+        # GitHub Actions 出口首次访问深交所偶发 Connection reset（重试即成功），
+        # 因此每个月份最多尝试 3 次；random 是缓存破坏参数，避免 CDN 命中异常缓存。
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                resp = session.get(
+                    TRADING_CALENDAR_URL,
+                    params={"month": month, "random": f"{random.random():.16f}"},
+                    headers=TRADING_CALENDAR_HEADERS,
+                    timeout=TIMEOUT,
+                )
+                break
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                if attempt == max_attempts:
+                    raise
+                print(
+                    f"[提示] 交易日历请求失败，第 {attempt} 次重试（{month}）：{exc}",
+                    file=sys.stderr,
+                )
+                time.sleep(attempt)
         resp.raise_for_status()
         try:
             payload = resp.json()
