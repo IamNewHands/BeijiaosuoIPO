@@ -17,6 +17,7 @@
 import re
 import sys
 import json
+import random
 import hashlib
 from datetime import datetime, date, time, timedelta
 from zoneinfo import ZoneInfo
@@ -149,7 +150,8 @@ def fetch_trading_days(session: requests.Session, purchase_days: list[date]) -> 
     for month in months:
         resp = session.get(
             TRADING_CALENDAR_URL,
-            params={"month": month},
+            # random 是缓存破坏参数：深交所 CDN 对无 random 的请求可能直接 reset 连接
+            params={"month": month, "random": f"{random.random():.16f}"},
             headers=TRADING_CALENDAR_HEADERS,
             timeout=TIMEOUT,
         )
