@@ -1,9 +1,8 @@
 name: 更新北交所打新日历
 
 on:
-  schedule:
-    # 北京时间 08:00-22:00 每 2 小时一次（UTC = 北京 -8）
-    - cron: '0 0,2,4,6,8,10,12,14 * * *'
+  # 定时由 Cloudflare Worker（worker.js 的 0 0,2,4,6,8,10,12,14 * * *）调用本工作流的
+  # workflow_dispatch 触发；GitHub 自带 schedule 已移除，避免两边各跑一次。
   workflow_dispatch:        # 支持手动触发
 
 permissions:
