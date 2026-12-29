@@ -220,7 +220,7 @@ curl -X POST https://beijiaosuo-ipo-cron.<你的子域>.workers.dev/ \
 
 返回 `202` 且 `ok: true` 表示 GitHub 已接受触发；随后在 Actions 里能看到一条 `workflow_dispatch` 运行记录。
 
-**Worker 上线并确认能准点触发后，删掉 `.github/workflows/notify.yml` 里的两条 `schedule`**（只保留 `workflow_dispatch`），否则同一时点可能被 Worker 和 GitHub 各触发一次，群里收到重复提醒。
+**`notify.yml` 与 `update.yml` 里的 GitHub `schedule` 已移除**（只保留 `workflow_dispatch`），否则同一时点会被 Worker 和 GitHub 各触发一次，群里收到重复提醒。
 
 **安全**：`GITHUB_TOKEN` 只授权单仓库的 Actions 写权限，泄露后吊销即可；`MANUAL_TOKEN` 未配置时所有 `POST` 一律 `401`；Worker 日志只输出 workflow 名、尝试次数和 HTTP 状态，不输出 token。
 
