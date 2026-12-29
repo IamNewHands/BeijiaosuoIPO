@@ -1,0 +1,55 @@
+name: 钉钉打新提醒
+
+on:
+  schedule:
+    # 北京时间 08:30：T+2 日回款确认提醒（UTC 00:30）
+    - cron: '30 0 * * *'
+    # 北京时间 17:00：T 日缴款提醒 / T+1 日回款预告（UTC 09:00）
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'test=发送测试消息；due=按当前最近时点补发正式提醒；dry-run=只打印不发送'
+        type: choice
+        default: test
+        options:
+          - test
+          - due
+          - dry-run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dingtalk-notify
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装依赖
+        run: pip install requests icalendar
+
+      - name: 发送钉钉提醒
+        env:
+          # 非敏感开关放 Variables；Webhook、加签密钥、手机号放 Secrets
+          DINGTALK_ENABLED: ${{ vars.DINGTALK_ENABLED }}
+          DINGTALK_KEYWORD: ${{ vars.DINGTALK_KEYWORD }}
+          DINGTALK_AT_ALL: ${{ vars.DINGTALK_AT_ALL }}
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK || vars.DINGTALK_WEBHOOK }}
+          DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET || vars.DINGTALK_SECRET }}
+          DINGTALK_AT_MOBILES: ${{ secrets.DINGTALK_AT_MOBILES || vars.DINGTALK_AT_MOBILES }}
+          NOTIFY_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'due' }}
+          NOTIFY_CRON: ${{ github.event.schedule }}
+        run: python dingtalk_notify.py

@@ -308,13 +308,16 @@ def _reminder_text(base_text: str, from_day: date, target_day: date) -> str:
     )
 
 
-def build_reminder_events(stock: dict, purchase_day: date, trading_days: set[date]) -> list[Event]:
+def reminder_schedule(
+    stock: dict, purchase_day: date, trading_days: set[date]
+) -> list[tuple[str, date, time, str]]:
     """
-    按交易所交易日历生成三条缴款/回款提醒事件：
+    返回一只新股的三条缴款/回款提醒排期：(阶段, 日期, 时间, 文案)。
     - T 日 17:00：提醒 T+1 日缴款
     - T+1 日 17:00：提醒 T+2 日回款
     - T+2 日 8:30：提醒当天查询回款并确认到账
     T+1、T+2 是 T 之后的第 1、2 个交易日，遇周末/节假日自动顺延。
+    日历事件与钉钉通知共用此排期，保证两边文案和日期一致。
     """
     name = stock.get("stockName", "未知")
     code = pick_code(stock)
@@ -324,13 +327,19 @@ def build_reminder_events(stock: dict, purchase_day: date, trading_days: set[dat
 
     payment_text = _reminder_text(PAYMENT_REMINDER_TEXT, purchase_day, t1)
     refund_eve_text = _reminder_text(REFUND_EVE_REMINDER_TEXT, t1, t2)
-    reminders = [
+    return [
         ("payment", purchase_day, PAYMENT_REMINDER_TIME, payment_text),
         ("refund-eve", t1, REFUND_EVE_REMINDER_TIME, refund_eve_text),
         ("refund-day", t2, REFUND_DAY_REMINDER_TIME, REFUND_DAY_REMINDER_TEXT),
     ]
+
+
+def build_reminder_events(stock: dict, purchase_day: date, trading_days: set[date]) -> list[Event]:
+    """按交易所交易日历生成三条缴款/回款提醒的日历事件。"""
+    name = stock.get("stockName", "未知")
+    code = pick_code(stock)
     events: list[Event] = []
-    for phase, day, at, message in reminders:
+    for phase, day, at, message in reminder_schedule(stock, purchase_day, trading_days):
         start = datetime.combine(day, at, tzinfo=TZ)
         end = start + REMINDER_DURATION
         desc = f"{name}({code})\n{message}"

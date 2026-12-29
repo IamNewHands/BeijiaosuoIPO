@@ -14,7 +14,7 @@
 
 > **交易日顺延**：T+1、T+2 取交易所交易日历中 T 之后的第 1、2 个交易日，周五或节假日前打新会自动顺延到下一交易日。若 T+1/T+2 不是自然次日，提醒文案里的"明天"会自动替换为"下一交易日（M月D日）"，避免说错日期。
 >
-> **提醒方式**：三条提醒是独立的定时日历事件，事件开始时通过 `VALARM` 触发手机日历本地通知。
+> **提醒方式**：三条提醒是独立的定时日历事件，事件开始时通过 `VALARM` 触发手机日历本地通知；也可同时通过钉钉 Webhook 推送到群（见下文“钉钉 Webhook 通知”）。
 
 ## 数据源
 
@@ -83,6 +83,73 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 
 > ⚠️ Google 日历对订阅链接的刷新较慢（可能数小时到一天），iPhone 日历刷新更及时、体验更好。
 
+## 钉钉 Webhook 通知（可选）
+
+除了手机日历本地提醒，还可以在同样三个时点把提醒推送到钉钉群自定义机器人。钉钉通知与日历提醒共用同一份交易日排期和文案。
+
+### 1. 在钉钉群添加自定义机器人
+
+群设置 → 机器人 → 添加机器人 → **自定义（Webhook）**，安全设置建议用**加签**或**自定义关键词**：
+
+- **加签**：复制 `SEC...` 开头的密钥，填到下面的 `DINGTALK_SECRET`。
+- **自定义关键词**：例如设为 `打新提醒`，把同一个词填到 `DINGTALK_KEYWORD`，脚本会自动把关键词加在消息开头。
+- 不要选 **IP 地址（段）白名单**：GitHub Actions runner 的出口 IP 不固定。
+
+复制机器人的 Webhook 地址（含 `access_token`），只填入 GitHub Secrets，不要写进代码、README、提交记录或聊天。
+
+### 2. 在 GitHub 仓库配置
+
+进入仓库 **Settings → Secrets and variables → Actions**。
+
+**Secrets（敏感信息，必须放这里）**
+
+| Name | 必填 | 说明 |
+| --- | --- | --- |
+| `DINGTALK_WEBHOOK` | 是 | 钉钉自定义机器人 Webhook 完整地址（含 `access_token`） |
+| `DINGTALK_SECRET` | 开启加签时必填 | 机器人加签密钥 `SEC...` |
+| `DINGTALK_AT_MOBILES` | 否 | 要 @ 的手机号，逗号分隔；也建议放 Secret |
+
+**Variables（非敏感配置，可放这里）**
+
+| Name | 默认 | 说明 |
+| --- | --- | --- |
+| `DINGTALK_ENABLED` | 开启 | 设为 `false` / `0` / `off` 可临时关闭钉钉通知 |
+| `DINGTALK_KEYWORD` | 空 | 机器人自定义关键词；设置后自动作为消息前缀 |
+| `DINGTALK_AT_ALL` | `false` | 设为 `true` 时 @所有人 |
+
+> 工作流会优先读取 Secrets 里的 `DINGTALK_WEBHOOK` / `DINGTALK_SECRET`，未配置时才回退到同名 Variables。`access_token`、加签密钥和手机号属于凭据或个人信息，**不要放进 Variables**；Variables 是明文配置，不会自动脱敏。脚本在正常日志、报错和 dry-run 中都不会输出 Webhook、签名、密钥或完整手机号。
+
+### 3. 发送时点与延迟保护
+
+`.github/workflows/notify.yml` 每天按北京时间触发两次（cron 为 UTC）：
+
+| cron（UTC） | 北京时间 | 发送内容 |
+| --- | --- | --- |
+| `0 9 * * *` | 17:00 | T 日缴款提醒 + T+1 日回款预告（当天到期的都会发） |
+| `30 0 * * *` | 08:30 | T+2 日回款确认提醒 |
+
+- 非交易日没有到期提醒，不会发送。
+- GitHub Actions 的 `schedule` 可能排队延迟；延迟在 4 小时内仍按原定时点发送，超过 4 小时则跳过，避免发出过期提醒。
+- 定时任务晚点或漏跑时，可在 Actions → **钉钉打新提醒** → Run workflow 手动选择 `due` 补发当前最近时点的提醒。
+
+### 4. 手动测试
+
+Actions → **钉钉打新提醒** → **Run workflow**，选择模式：
+
+- `test`：向群里发一条测试消息，验证 Webhook、加签和关键词配置。
+- `dry-run`：只抓取数据并在日志打印当前最近时点应发的提醒，不调用 Webhook，不需要配置密钥。
+- `due`：按当前北京时间最近时点（08:30 或 17:00）发送正式提醒。
+
+消息示例（设置了关键词 `打新提醒` 时）：
+
+```
+【打新提醒】
+北交所打新提醒（2026-12-29 17:00）
+
+九目化学(920313)
+明天北交所打新-缴款，注意自动划款路径。
+```
+
 ## 可调参数
 
 脚本顶部 `bse_ipo_calendar.py` 中可调整：
@@ -104,8 +171,10 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 
 | 文件 | 说明 |
 | --- | --- |
-| `bse_ipo_calendar.py` | 主脚本 |
-| `.github/workflows/update.yml` | 定时任务配置 |
+| `bse_ipo_calendar.py` | 主脚本：抓取新股与交易日历，生成 ICS |
+| `dingtalk_notify.py` | 钉钉 Webhook 通知脚本（加签、关键词、@、脱敏日志） |
+| `.github/workflows/update.yml` | 日历定时更新任务 |
+| `.github/workflows/notify.yml` | 钉钉提醒定时任务 |
 | `README.md` | 部署与订阅说明 |
 | `doc/requirement.md` | 需求文档 |
 | `.gitignore` | 忽略 `__pycache__` 等 |
