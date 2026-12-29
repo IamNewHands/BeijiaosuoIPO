@@ -1,6 +1,9 @@
 name: 钉钉打新提醒
 
 on:
+  # 准点触发请用 Cloudflare Worker（见 worker.js / wrangler.toml），它按 cron 调用本工作流的 workflow_dispatch。
+  # 下面的 schedule 只是 Worker 上线前的兜底：GitHub 整点高峰会延迟甚至丢弃任务。
+  # Worker 部署并验证通过后，删除这两条 cron，否则同一时点可能各触发一次，群里收到重复提醒。
   schedule:
     # 北京时间 08:30：T+2 日回款确认提醒（UTC 00:30）
     - cron: '30 0 * * *'

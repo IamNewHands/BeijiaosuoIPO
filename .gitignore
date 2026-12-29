@@ -15,3 +15,7 @@ venv/
 # 项目临时/复用目录
 _scratch/
 _reuse/
+
+# Cloudflare Wrangler
+.wrangler/
+.dev.vars

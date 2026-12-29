@@ -162,10 +162,69 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 
 - 每次到点提醒会并发发送给所有启用的机器人（最多 8 个并发）。每个机器人用自己的配置生成消息；某个机器人超时、配置无效或被钉钉拒绝时，其他机器人仍会继续收到提醒，工作流最终标记失败。
 - 非交易日没有到期提醒，不会发送。
-- GitHub Actions 的 `schedule` 可能排队延迟；延迟在 4 小时内仍按原定时点发送，超过 4 小时则跳过，避免发出过期提醒。
-- 定时任务晚点或漏跑时，可在 Actions → **钉钉打新提醒** → Run workflow 手动选择 `due` 补发当前最近时点的提醒。
+- 延迟保护：定时触发晚于计划时点 4 小时内仍按原时点发送，超过 4 小时跳过，避免发出过期提醒。
+- 定时任务晚点或漏跑时，可在 Actions → **钉钉打新提醒** → Run workflow 手动选择 `due` 补发当前最近时点的提醒，或用下文的 Cloudflare Worker 手动触发。
 
-### 4. 手动测试
+### 4. 准点触发（Cloudflare Worker，推荐）
+
+GitHub Actions 的 `schedule` 在整点属于高峰，常被延迟几十分钟，负载高时任务会被直接丢弃：2026-12-29 当天 `notify.yml` 两次定时全部丢失，`update.yml` 的 8 次只剩 1 次。`workflow_dispatch` 不经过调度队列、不会被丢，因此改由 Cloudflare Worker 的 Cron 准点调用 GitHub API 触发。
+
+| 文件 | 说明 |
+| --- | --- |
+| `worker.js` | Worker 主体：三个 cron 分别触发 `update.yml` 与 `notify.yml`；429/5xx 自动重试 3 次；提供 `POST` 手动补发接口 |
+| `wrangler.toml` | Cron 与 `GITHUB_REPO` / `GITHUB_REF` 变量 |
+
+| cron（UTC） | 北京时间 | 触发 |
+| --- | --- | --- |
+| `0 0,2,4,6,8,10,12,14 * * *` | 08:00–22:00 每 2 小时 | `update.yml` |
+| `30 0 * * *` | 08:30 | `notify.yml`（mode=due） |
+| `0 9 * * *` | 17:00 | `notify.yml`（mode=due） |
+
+**部署步骤**
+
+1. 创建 GitHub fine-grained PAT（Settings → Developer settings → Personal access tokens → Fine-grained tokens）：只授权 `IamNewHands/BeijiaosuoIPO`，Repository permissions 里把 `Actions` 设为 **Read and write**。
+2. 本地安装并登录 Wrangler：
+
+   ```bash
+   npm install -g wrangler
+   wrangler login
+   ```
+
+3. 在仓库根目录写入两个 Secret（值不要写进文件、不要提交）：
+
+   ```bash
+   wrangler secret put GITHUB_TOKEN    # 粘贴第 1 步的 PAT
+   wrangler secret put MANUAL_TOKEN    # 自己生成一段随机串，用于手动补发
+   ```
+
+4. 部署：
+
+   ```bash
+   wrangler deploy
+   ```
+
+`wrangler.toml` 里的 `GITHUB_REPO`、`GITHUB_REF` 已填好 `IamNewHands/BeijiaosuoIPO` 和 `main`。
+
+**验证**
+
+```bash
+# 健康检查：不触发任何工作流，也不返回任何密钥
+curl https://beijiaosuo-ipo-cron.<你的子域>.workers.dev/
+
+# 手动补发一条测试消息
+curl -X POST https://beijiaosuo-ipo-cron.<你的子域>.workers.dev/ \
+  -H "x-manual-token: <MANUAL_TOKEN>" \
+  -H "content-type: application/json" \
+  -d '{"workflow":"notify.yml","mode":"test"}'
+```
+
+返回 `202` 且 `ok: true` 表示 GitHub 已接受触发；随后在 Actions 里能看到一条 `workflow_dispatch` 运行记录。
+
+**Worker 上线并确认能准点触发后，删掉 `.github/workflows/notify.yml` 里的两条 `schedule`**（只保留 `workflow_dispatch`），否则同一时点可能被 Worker 和 GitHub 各触发一次，群里收到重复提醒。
+
+**安全**：`GITHUB_TOKEN` 只授权单仓库的 Actions 写权限，泄露后吊销即可；`MANUAL_TOKEN` 未配置时所有 `POST` 一律 `401`；Worker 日志只输出 workflow 名、尝试次数和 HTTP 状态，不输出 token。
+
+### 5. 手动测试
 
 Actions → **钉钉打新提醒** → **Run workflow**，选择模式：
 
@@ -207,7 +266,9 @@ Actions → **钉钉打新提醒** → **Run workflow**，选择模式：
 | `bse_ipo_calendar.py` | 主脚本：抓取新股与交易日历，生成 ICS |
 | `dingtalk_notify.py` | 钉钉 Webhook 通知脚本（多机器人并发广播、加签、关键词、@、脱敏日志） |
 | `.github/workflows/update.yml` | 日历定时更新任务 |
-| `.github/workflows/notify.yml` | 钉钉提醒定时任务 |
+| `.github/workflows/notify.yml` | 钉钉提醒任务（由 Worker 触发，也可手动） |
+| `worker.js` | Cloudflare Worker：准点调用 GitHub workflow_dispatch |
+| `wrangler.toml` | Worker 的 cron 与变量配置 |
 | `README.md` | 部署与订阅说明 |
 | `doc/requirement.md` | 需求文档 |
 | `.gitignore` | 忽略 `__pycache__` 等 |

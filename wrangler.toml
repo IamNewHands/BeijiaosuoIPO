@@ -1,0 +1,16 @@
+name = "beijiaosuo-ipo-cron"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# Cloudflare Cron 一律按 UTC 计算，与 GitHub Actions 的 cron 语义一致。
+# 三条件分别对应：北京时间 08:00-22:00 每 2 小时、08:30、17:00。
+[triggers]
+crons = [
+  "0 0,2,4,6,8,10,12,14 * * *",
+  "30 0 * * *",
+  "0 9 * * *",
+]
+
+[vars]
+GITHUB_REPO = "IamNewHands/BeijiaosuoIPO"
+GITHUB_REF = "main"
