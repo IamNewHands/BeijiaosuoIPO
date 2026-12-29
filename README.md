@@ -153,7 +153,7 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 
 ### 3. 发送时点与延迟保护
 
-`.github/workflows/notify.yml` 每天按北京时间触发两次（cron 为 UTC）：
+`notify.yml` 每天按北京时间触发两次；定时由 Cloudflare Worker 的 cron 调用 `workflow_dispatch`（GitHub 自带 `schedule` 已移除，见下一节），对应时点如下：
 
 | cron（UTC） | 北京时间 | 发送内容 |
 | --- | --- | --- |
