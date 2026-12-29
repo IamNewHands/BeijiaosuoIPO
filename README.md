@@ -85,39 +85,71 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 
 ## 钉钉 Webhook 通知（可选）
 
-除了手机日历本地提醒，还可以在同样三个时点把提醒推送到钉钉群自定义机器人。钉钉通知与日历提醒共用同一份交易日排期和文案。
+除了手机日历本地提醒，还可以在同样三个时点把提醒推送到**一个或多个**钉钉群自定义机器人。钉钉通知与日历提醒共用同一份交易日排期和文案；每个启用的机器人都能收到完整提醒。
 
 ### 1. 在钉钉群添加自定义机器人
 
-群设置 → 机器人 → 添加机器人 → **自定义（Webhook）**，安全设置建议用**加签**或**自定义关键词**：
+对每个要接收提醒的群重复操作：群设置 → 机器人 → 添加机器人 → **自定义（Webhook）**，安全设置建议用**加签**或**自定义关键词**：
 
-- **加签**：复制 `SEC...` 开头的密钥，填到下面的 `DINGTALK_SECRET`。
-- **自定义关键词**：例如设为 `打新提醒`，把同一个词填到 `DINGTALK_KEYWORD`，脚本会自动把关键词加在消息开头。
+- **加签**：复制 `SEC...` 开头的密钥，填到对应机器人的 `secret`。
+- **自定义关键词**：例如设为 `打新提醒`，把同一个词填到对应机器人的 `keyword`，脚本会自动把关键词加在发给它的消息开头。
 - 不要选 **IP 地址（段）白名单**：GitHub Actions runner 的出口 IP 不固定。
 
-复制机器人的 Webhook 地址（含 `access_token`），只填入 GitHub Secrets，不要写进代码、README、提交记录或聊天。
+复制每个机器人的 Webhook 地址（含 `access_token`），只填入 GitHub Secrets，不要写进代码、README、提交记录或聊天。
 
-### 2. 在 GitHub 仓库配置
+### 2. 在 GitHub 仓库配置多个机器人
 
-进入仓库 **Settings → Secrets and variables → Actions**。
+进入仓库 **Settings → Secrets and variables → Actions**，在 **Secrets** 新建 `DINGTALK_ROBOTS`，值为 JSON 数组，每个数组元素是一个机器人：
 
-**Secrets（敏感信息，必须放这里）**
+```json
+[
+  {
+    "name": "运营群",
+    "webhook": "https://oapi.dingtalk.com/robot/send?access_token=替换为群A机器人的access_token",
+    "secret": "SEC替换为群A机器人的加签密钥",
+    "keyword": "打新提醒",
+    "atMobiles": ["13800000000"],
+    "atAll": false
+  },
+  {
+    "name": "备份群",
+    "webhook": "https://oapi.dingtalk.com/robot/send?access_token=替换为群B机器人的access_token",
+    "secret": "SEC替换为群B机器人的加签密钥",
+    "keyword": "打新提醒"
+  }
+]
+```
 
-| Name | 必填 | 说明 |
+| 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `DINGTALK_WEBHOOK` | 是 | 钉钉自定义机器人 Webhook 完整地址（含 `access_token`） |
-| `DINGTALK_SECRET` | 开启加签时必填 | 机器人加签密钥 `SEC...` |
-| `DINGTALK_AT_MOBILES` | 否 | 要 @ 的手机号，逗号分隔；也建议放 Secret |
+| `name` | 否 | 日志里的机器人名称，便于区分；不会发送到消息里 |
+| `webhook` | 是 | 该机器人的完整 Webhook 地址（含 `access_token`） |
+| `secret` | 开启加签时必填 | 该机器人的加签密钥 `SEC...` |
+| `keyword` | 否 | 该机器人的自定义关键词；设置后自动作为发给它的消息前缀 |
+| `atMobiles` | 否 | 该机器人要 @ 的手机号，字符串数组，例如 `["13800000000"]` |
+| `atAll` | 否 | 是否 @所有人，布尔值，默认 `false` |
+| `enabled` | 否 | 布尔值，默认 `true`；设为 `false` 可单独停用该机器人 |
 
-**Variables（非敏感配置，可放这里）**
+- 每个机器人可使用不同的 Webhook、加签密钥、关键词和 @ 设置。
+- 设置了 `DINGTALK_ROBOTS` 时，只使用这份多机器人配置，忽略旧的单机器人变量（`DINGTALK_WEBHOOK`、`DINGTALK_SECRET`、`DINGTALK_AT_MOBILES`、`DINGTALK_KEYWORD`、`DINGTALK_AT_ALL`），避免同一机器人重复收到消息。
+- 未设置 `DINGTALK_ROBOTS` 时，仍兼容原来的单机器人配置。
+- 多机器人 JSON 含 Webhook 和密钥，**必须放 Secrets**。工作流兼容从同名 Variables 回退读取，但 Variables 是明文配置，不会自动脱敏，不建议这样放。脚本在正常日志、报错和 dry-run 中都不会输出任何机器人的 Webhook、签名、密钥或完整手机号。
+
+**单机器人兼容配置（仅未设置 `DINGTALK_ROBOTS` 时生效）**
+
+| 类型 | Name | 必填 | 说明 |
+| --- | --- | --- | --- |
+| Secret | `DINGTALK_WEBHOOK` | 是 | 单个机器人的 Webhook 完整地址（含 `access_token`） |
+| Secret | `DINGTALK_SECRET` | 开启加签时必填 | 单个机器人的加签密钥 `SEC...` |
+| Secret | `DINGTALK_AT_MOBILES` | 否 | 要 @ 的手机号，逗号分隔；也建议放 Secret |
+| Variable | `DINGTALK_KEYWORD` | 否 | 单个机器人的自定义关键词；设置后自动作为消息前缀 |
+| Variable | `DINGTALK_AT_ALL` | 否 | 设为 `true` 时 @所有人，默认 `false` |
+
+**通用开关（Variables）**
 
 | Name | 默认 | 说明 |
 | --- | --- | --- |
-| `DINGTALK_ENABLED` | 开启 | 设为 `false` / `0` / `off` 可临时关闭钉钉通知 |
-| `DINGTALK_KEYWORD` | 空 | 机器人自定义关键词；设置后自动作为消息前缀 |
-| `DINGTALK_AT_ALL` | `false` | 设为 `true` 时 @所有人 |
-
-> 工作流会优先读取 Secrets 里的 `DINGTALK_WEBHOOK` / `DINGTALK_SECRET`，未配置时才回退到同名 Variables。`access_token`、加签密钥和手机号属于凭据或个人信息，**不要放进 Variables**；Variables 是明文配置，不会自动脱敏。脚本在正常日志、报错和 dry-run 中都不会输出 Webhook、签名、密钥或完整手机号。
+| `DINGTALK_ENABLED` | 开启 | 设为 `false` / `0` / `off` 可临时关闭全部钉钉通知，多机器人配置也受此开关控制 |
 
 ### 3. 发送时点与延迟保护
 
@@ -128,6 +160,7 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 | `0 9 * * *` | 17:00 | T 日缴款提醒 + T+1 日回款预告（当天到期的都会发） |
 | `30 0 * * *` | 08:30 | T+2 日回款确认提醒 |
 
+- 每次到点提醒会并发发送给所有启用的机器人（最多 8 个并发）。每个机器人用自己的配置生成消息；某个机器人超时、配置无效或被钉钉拒绝时，其他机器人仍会继续收到提醒，工作流最终标记失败。
 - 非交易日没有到期提醒，不会发送。
 - GitHub Actions 的 `schedule` 可能排队延迟；延迟在 4 小时内仍按原定时点发送，超过 4 小时则跳过，避免发出过期提醒。
 - 定时任务晚点或漏跑时，可在 Actions → **钉钉打新提醒** → Run workflow 手动选择 `due` 补发当前最近时点的提醒。
@@ -136,9 +169,9 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 
 Actions → **钉钉打新提醒** → **Run workflow**，选择模式：
 
-- `test`：向群里发一条测试消息，验证 Webhook、加签和关键词配置。
-- `dry-run`：只抓取数据并在日志打印当前最近时点应发的提醒，不调用 Webhook，不需要配置密钥。
-- `due`：按当前北京时间最近时点（08:30 或 17:00）发送正式提醒。
+- `test`：向每个启用的机器人各发一条测试消息，验证各自的 Webhook、加签和关键词配置。
+- `dry-run`：只抓取数据并在日志打印应发提醒；按各机器人的关键词/@配置预览（相同内容合并显示，手机号打码），不调用 Webhook，不需要配置密钥。
+- `due`：按当前北京时间最近时点（08:30 或 17:00）发送正式提醒到所有启用的机器人。
 
 消息示例（设置了关键词 `打新提醒` 时）：
 
@@ -172,7 +205,7 @@ Actions → **钉钉打新提醒** → **Run workflow**，选择模式：
 | 文件 | 说明 |
 | --- | --- |
 | `bse_ipo_calendar.py` | 主脚本：抓取新股与交易日历，生成 ICS |
-| `dingtalk_notify.py` | 钉钉 Webhook 通知脚本（加签、关键词、@、脱敏日志） |
+| `dingtalk_notify.py` | 钉钉 Webhook 通知脚本（多机器人并发广播、加签、关键词、@、脱敏日志） |
 | `.github/workflows/update.yml` | 日历定时更新任务 |
 | `.github/workflows/notify.yml` | 钉钉提醒定时任务 |
 | `README.md` | 部署与订阅说明 |

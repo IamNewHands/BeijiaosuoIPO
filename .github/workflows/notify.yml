@@ -43,8 +43,9 @@ jobs:
 
       - name: 发送钉钉提醒
         env:
-          # 非敏感开关放 Variables；Webhook、加签密钥、手机号放 Secrets
+          # 非敏感开关放 Variables；多机器人 JSON、Webhook、加签密钥、手机号放 Secrets
           DINGTALK_ENABLED: ${{ vars.DINGTALK_ENABLED }}
+          DINGTALK_ROBOTS: ${{ secrets.DINGTALK_ROBOTS || vars.DINGTALK_ROBOTS }}
           DINGTALK_KEYWORD: ${{ vars.DINGTALK_KEYWORD }}
           DINGTALK_AT_ALL: ${{ vars.DINGTALK_AT_ALL }}
           DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK || vars.DINGTALK_WEBHOOK }}
