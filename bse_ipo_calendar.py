@@ -47,9 +47,9 @@ PURCHASE_END = time(9, 0)
 LISTING_START = time(9, 30)
 LISTING_END = time(10, 0)
 
-# 缴款 / 回款提醒时间（北京时间）：T 日 17:00、T+1 日 17:00、T+2 日 8:30
+# 缴款 / 回款提醒时间（北京时间）：T 日 17:00、T+1 日 8:30、T+2 日 8:30
 PAYMENT_REMINDER_TIME = time(17, 0)
-REFUND_EVE_REMINDER_TIME = time(17, 0)
+REFUND_EVE_REMINDER_TIME = time(8, 30)
 REFUND_DAY_REMINDER_TIME = time(8, 30)
 REMINDER_DURATION = timedelta(minutes=15)
 
@@ -314,7 +314,7 @@ def reminder_schedule(
     """
     返回一只新股的三条缴款/回款提醒排期：(阶段, 日期, 时间, 文案)。
     - T 日 17:00：提醒 T+1 日缴款
-    - T+1 日 17:00：提醒 T+2 日回款
+    - T+1 日 8:30：提醒 T+2 日回款
     - T+2 日 8:30：提醒当天查询回款并确认到账
     T+1、T+2 是 T 之后的第 1、2 个交易日，遇周末/节假日自动顺延。
     日历事件与钉钉通知共用此排期，保证两边文案和日期一致。

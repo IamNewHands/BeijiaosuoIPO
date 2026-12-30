@@ -229,7 +229,7 @@ def format_test_message(keyword: str, at_mobiles: list[str], at_all: bool) -> st
     if keyword:
         lines.append(f"【{keyword}】")
     lines.append("北交所打新钉钉通知测试")
-    lines.append("配置正常。正式提醒会在 T 日 17:00、T+1 日 17:00、T+2 日 08:30（北京时间）发送。")
+    lines.append("配置正常。正式提醒会在 T 日 17:00、T+1 日 08:30、T+2 日 08:30（北京时间）发送。")
     lines.extend(_mention_lines(at_mobiles, at_all))
     return "\n".join(lines)
 
