@@ -50,7 +50,7 @@ python bse_ipo_calendar.py
    ```
 
 2. GitHub Actions 会按计划自动运行：
-   - 定时：`cron: '0 0,2,4,6,8,10,12,14 * * *'`（UTC，对应北京时间每天 08:00-22:00 每 2 小时一次）
+   - 定时：由 Cloudflare Worker 的 `cron: '2 0,2,4,6,8,10,12,14 * * *'`（UTC，对应北京时间交易日 08:02-22:02 每 2 小时一次）调用 `workflow_dispatch` 触发；非交易日不触发
    - 手动：在仓库 **Actions → 更新北交所打新日历 → Run workflow** 手动触发
    - 仅当 `bse_ipo_calendar.ics` 有变化时才 commit & push，避免空提交
 
@@ -153,15 +153,15 @@ https://iamnewhands.github.io/BeijiaosuoIPO/bse_ipo_calendar.ics
 
 ### 3. 发送时点与延迟保护
 
-`notify.yml` 每天按北京时间触发两次；定时由 Cloudflare Worker 的 cron 调用 `workflow_dispatch`（GitHub 自带 `schedule` 已移除，见下一节），对应时点如下：
+`notify.yml` 每个交易日按北京时间触发两次；定时由 Cloudflare Worker 的 cron 调用 `workflow_dispatch`（GitHub 自带 `schedule` 已移除，见下一节）。触发时间比提醒时点晚 2 分钟以避开整点高峰，脚本仍按原提醒时点匹配：
 
-| cron（UTC） | 北京时间 | 发送内容 |
-| --- | --- | --- |
-| `0 9 * * *` | 17:00 | T 日缴款提醒 |
-| `30 0 * * *` | 08:30 | T+1 日回款预告 + T+2 日回款确认（当天到期的都会发） |
+| cron（UTC） | 触发时间（北京时间） | 提醒时点 | 发送内容 |
+| --- | --- | --- | --- |
+| `2 9 * * *` | 17:02 | 17:00 | T 日缴款提醒 |
+| `32 0 * * *` | 08:32 | 08:30 | T+1 日回款预告 + T+2 日回款确认（当天到期的都会发） |
 
 - 每次到点提醒会并发发送给所有启用的机器人（最多 8 个并发）。每个机器人用自己的配置生成消息；某个机器人超时、配置无效或被钉钉拒绝时，其他机器人仍会继续收到提醒，工作流最终标记失败。
-- 非交易日没有到期提醒，不会发送。
+- 非交易日（周末、法定节假日）Worker 查询深交所交易日历后直接跳过，不触发 Action；手动触发时非交易日也没有到期提醒，不会发送。
 - 延迟保护：定时触发晚于计划时点 4 小时内仍按原时点发送，超过 4 小时跳过，避免发出过期提醒。
 - 定时任务晚点或漏跑时，可在 Actions → **钉钉打新提醒** → Run workflow 手动选择 `due` 补发当前最近时点的提醒，或用下文的 Cloudflare Worker 手动触发。
 
@@ -171,14 +171,16 @@ GitHub Actions 的 `schedule` 在整点属于高峰，常被延迟几十分钟�
 
 | 文件 | 说明 |
 | --- | --- |
-| `worker.js` | Worker 主体：三个 cron 分别触发 `update.yml` 与 `notify.yml`；429/5xx 自动重试 3 次；提供 `POST` 手动补发接口 |
+| `worker.js` | Worker 主体：三个 cron 分别触发 `update.yml` 与 `notify.yml`；触发前查询深交所交易日历，非交易日直接跳过；429/5xx 自动重试 3 次；提供 `POST` 手动补发接口（手动触发不受交易日限制） |
 | `wrangler.toml` | Cron 与 `GITHUB_REPO` / `GITHUB_REF` 变量 |
 
 | cron（UTC） | 北京时间 | 触发 |
 | --- | --- | --- |
-| `0 0,2,4,6,8,10,12,14 * * *` | 08:00–22:00 每 2 小时 | `update.yml` |
-| `30 0 * * *` | 08:30 | `notify.yml`（mode=due） |
-| `0 9 * * *` | 17:00 | `notify.yml`（mode=due） |
+| `2 0,2,4,6,8,10,12,14 * * *` | 08:02–22:02 每 2 小时 | `update.yml`（仅交易日） |
+| `32 0 * * *` | 08:32 | `notify.yml`（mode=due，仅交易日） |
+| `2 9 * * *` | 17:02 | `notify.yml`（mode=due，仅交易日） |
+
+所有触发时间比原计划晚 2 分钟，避开整点/半点调度高峰；交易日历查询失败时按“可能是交易日”处理，照常触发以免漏提醒。
 
 **部署步骤**
 

@@ -17,16 +17,24 @@ const NOTIFY_WORKFLOW = "notify.yml";
 const UPDATE_WORKFLOW = "update.yml";
 const NOTIFY_MODES = ["test", "due", "dry-run"];
 
-// 键为 wrangler.toml 里的 cron 原文；event.cron 取到的就是命中那条的原文
+// 键为 wrangler.toml 里的 cron 原文；event.cron 取到的就是命中那条的原文。
+// 所有触发都往后推 2 分钟，避开整点/半点调度高峰：
+// 北京时间 08:02-22:02 每 2 小时、08:32、17:02。
 const CRON_PLAN = {
-  "0 0,2,4,6,8,10,12,14 * * *": [{ workflow: UPDATE_WORKFLOW }],
-  "30 0 * * *": [{ workflow: NOTIFY_WORKFLOW, mode: "due" }],
-  "0 9 * * *": [{ workflow: NOTIFY_WORKFLOW, mode: "due" }],
+  "2 0,2,4,6,8,10,12,14 * * *": [{ workflow: UPDATE_WORKFLOW }],
+  "32 0 * * *": [{ workflow: NOTIFY_WORKFLOW, mode: "due" }],
+  "2 9 * * *": [{ workflow: NOTIFY_WORKFLOW, mode: "due" }],
 };
 
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [2000, 5000];
 const REQUEST_TIMEOUT_MS = 15000;
+const TRADING_CALENDAR_URL = "https://www.szse.cn/api/report/exchange/onepersistenthour/monthList";
+const TRADING_CALENDAR_HEADERS = {
+  Referer: "https://www.szse.cn/aboutus/calendar/",
+  "User-Agent": "Mozilla/5.0 (compatible; beijiaosuo-ipo-cron)",
+};
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -57,6 +65,57 @@ function normalizeCron(cron) {
 
 function planFor(cron) {
   return CRON_PLAN[normalizeCron(cron)] || null;
+}
+
+/** 北京时间没有夏令时，直接用 UTC+8 计算日期，返回 { day: YYYY-MM-DD, month: YYYY-MM }。 */
+function beijingDate(now = new Date()) {
+  const shifted = new Date(now.getTime() + BEIJING_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shifted.getUTCDate()).padStart(2, "0");
+  return { day: `${year}-${month}-${day}`, month: `${year}-${month}` };
+}
+
+/**
+ * 查深交所交易日历，判断北京时间当天是否交易日（jybz === "1"）。
+ * 返回 true / false；日历接口失败时返回 null，由调用方决定降级策略。
+ */
+async function checkTradingDay(now = new Date()) {
+  const { day, month } = beijingDate(now);
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    let response;
+    try {
+      const url = `${TRADING_CALENDAR_URL}?month=${month}&random=${Math.random().toFixed(16)}`;
+      response = await fetch(url, {
+        headers: TRADING_CALENDAR_HEADERS,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      if (attempt < MAX_ATTEMPTS) {
+        await sleep(RETRY_DELAYS_MS[attempt - 1] || 5000);
+        continue;
+      }
+      return null;
+    }
+    if (shouldRetry(response.status)) {
+      if (attempt < MAX_ATTEMPTS) {
+        await sleep(RETRY_DELAYS_MS[attempt - 1] || 5000);
+        continue;
+      }
+      return null;
+    }
+    if (!response.ok) return null;
+    try {
+      const payload = await response.json();
+      const rows = payload && Array.isArray(payload.data) ? payload.data : null;
+      const row = rows && rows.find((item) => item && item.jyrq === day);
+      if (!row) return null;
+      return String(row.jybz) === "1";
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 async function dispatchOnce(env, workflow, mode) {
@@ -114,6 +173,20 @@ export default {
       console.error(`未知的 cron 表达式：${event.cron}`);
       return;
     }
+
+    // 提醒只在交易日（工作日）有意义：非交易日完全不触发 GitHub Action。
+    const now = new Date();
+    const { day } = beijingDate(now);
+    const trading = await checkTradingDay(now);
+    if (trading === false) {
+      console.log(`${day} 非交易日，跳过触发。`);
+      return;
+    }
+    if (trading === null) {
+      // 无法判断时宁可照常触发，也不漏掉交易日的提醒；抓取失败由 Actions 里的脚本自行重试。
+      console.warn(`${day} 交易日历查询失败，无法确认是否交易日，继续触发。`);
+    }
+
     for (const job of jobs) {
       const result = await dispatchWithRetry(env, job.workflow, job.mode);
       const label = job.mode ? `${job.workflow}（mode=${job.mode}）` : job.workflow;
