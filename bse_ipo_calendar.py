@@ -36,6 +36,8 @@ TRADING_CALENDAR_URL = (
 PAGE_SIZE = 20            # 每页条数（接口默认 20）
 LATEST_COUNT = 10         # 只保留最新的 N 只新股
 TIMEOUT = 15              # 网络请求超时（秒）
+FETCH_MAX_ATTEMPTS = 3    # 新股接口瞬时失败（5xx/429/网络异常）最多尝试次数
+FETCH_RETRY_DELAYS = (2, 5)  # 每次重试前等待的秒数
 OUTPUT_FILE = "bse_ipo_calendar.ics"
 CALENDAR_NAME = "北交所打新日历"
 TIMEZONE = "Asia/Shanghai"
@@ -78,20 +80,50 @@ TRADING_CALENDAR_HEADERS = {
 # ---------------------------------------------------------------------------
 # 抓取
 # ---------------------------------------------------------------------------
+def _is_transient_status(status: int) -> bool:
+    """限流与 5xx 才值得重试；4xx（参数错误、接口变更）重试没有意义。"""
+    return status == 429 or status >= 500
+
+
 def fetch_page(session: requests.Session, page: int) -> dict:
     """
     请求指定页码，返回剥壳并解析后的 listInfo 字典。
 
     接口返回是 JSONP（cb([{...}])），且首次请求会被 CDN 以 302 + Set-Cookie
     做一次"cookie 挑战"；使用 requests.Session 可自动携带 cookie 并跟随重定向。
+
+    北交所接口偶发 500（重试即成功），因此对 5xx/429 与连接异常做有限重试；
+    4xx 与 JSONP 解析失败不重试，直接暴露问题。
     """
-    resp = session.get(
-        API_URL,
-        params={"callback": "cb", "page": page, "pageSize": PAGE_SIZE},
-        timeout=TIMEOUT,
-    )
-    resp.raise_for_status()
-    return parse_jsonp(resp.text)
+    last_error: Exception | None = None
+    for attempt in range(1, FETCH_MAX_ATTEMPTS + 1):
+        try:
+            resp = session.get(
+                API_URL,
+                params={"callback": "cb", "page": page, "pageSize": PAGE_SIZE},
+                timeout=TIMEOUT,
+            )
+            resp.raise_for_status()
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else None
+            if status is None or not _is_transient_status(status):
+                raise
+            last_error = exc
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            last_error = exc
+        else:
+            return parse_jsonp(resp.text)
+
+        if attempt < FETCH_MAX_ATTEMPTS:
+            delay = FETCH_RETRY_DELAYS[min(attempt - 1, len(FETCH_RETRY_DELAYS) - 1)]
+            print(
+                f"[提示] 新股接口请求失败（page={page}），第 {attempt} 次重试：{last_error}",
+                file=sys.stderr,
+            )
+            sleep(delay)
+
+    assert last_error is not None
+    raise last_error
 
 
 def parse_jsonp(text: str) -> dict:
