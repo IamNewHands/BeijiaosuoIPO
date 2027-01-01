@@ -18,6 +18,7 @@ import re
 import sys
 import json
 import random
+from collections.abc import Callable
 from time import sleep
 import hashlib
 from datetime import datetime, date, time, timedelta
@@ -36,8 +37,8 @@ TRADING_CALENDAR_URL = (
 PAGE_SIZE = 20            # 每页条数（接口默认 20）
 LATEST_COUNT = 10         # 只保留最新的 N 只新股
 TIMEOUT = 15              # 网络请求超时（秒）
-FETCH_MAX_ATTEMPTS = 3    # 新股接口瞬时失败（5xx/429/网络异常）最多尝试次数
-FETCH_RETRY_DELAYS = (2, 5)  # 每次重试前等待的秒数
+FETCH_MAX_ATTEMPTS = 5       # 上游接口瞬时失败（5xx/429/超时/连接异常）最多尝试次数
+FETCH_RETRY_DELAYS = (2, 4, 8, 16)  # 每次重试前等待的秒数（指数退避）
 OUTPUT_FILE = "bse_ipo_calendar.ics"
 CALENDAR_NAME = "北交所打新日历"
 TIMEZONE = "Asia/Shanghai"
@@ -85,22 +86,30 @@ def _is_transient_status(status: int) -> bool:
     return status == 429 or status >= 500
 
 
-def fetch_page(session: requests.Session, page: int) -> dict:
+def _get_with_retry(
+    session: requests.Session,
+    url: str,
+    *,
+    params: dict | Callable[[], dict],
+    what: str,
+    headers: dict | None = None,
+) -> requests.Response:
     """
-    请求指定页码，返回剥壳并解析后的 listInfo 字典。
+    GET 上游接口，对连接错误、超时、429 与 5xx 做指数退避重试；其余 4xx 立即抛出。
 
-    接口返回是 JSONP（cb([{...}])），且首次请求会被 CDN 以 302 + Set-Cookie
-    做一次"cookie 挑战"；使用 requests.Session 可自动携带 cookie 并跟随重定向。
-
-    北交所接口偶发 500（重试即成功），因此对 5xx/429 与连接异常做有限重试；
-    4xx 与 JSONP 解析失败不重试，直接暴露问题。
+    北交所与深交所接口在 GitHub Actions 出口都会偶发瞬时失败（500、连接重置、
+    Network is unreachable、读超时），短时间重试即可恢复；参数错误等 4xx 重试
+    没有意义，直接暴露问题。params 可传函数，每次尝试重新生成参数（如缓存破坏参数）。
+    what 仅用于日志定位。
     """
     last_error: Exception | None = None
     for attempt in range(1, FETCH_MAX_ATTEMPTS + 1):
+        request_params = params() if callable(params) else params
         try:
             resp = session.get(
-                API_URL,
-                params={"callback": "cb", "page": page, "pageSize": PAGE_SIZE},
+                url,
+                params=request_params,
+                headers=headers,
                 timeout=TIMEOUT,
             )
             resp.raise_for_status()
@@ -112,18 +121,37 @@ def fetch_page(session: requests.Session, page: int) -> dict:
         except (requests.ConnectionError, requests.Timeout) as exc:
             last_error = exc
         else:
-            return parse_jsonp(resp.text)
+            return resp
 
         if attempt < FETCH_MAX_ATTEMPTS:
             delay = FETCH_RETRY_DELAYS[min(attempt - 1, len(FETCH_RETRY_DELAYS) - 1)]
             print(
-                f"[提示] 新股接口请求失败（page={page}），第 {attempt} 次重试：{last_error}",
+                f"[提示] {what}请求失败，第 {attempt} 次重试（{delay}s 后）：{last_error}",
                 file=sys.stderr,
             )
             sleep(delay)
 
     assert last_error is not None
     raise last_error
+
+
+def fetch_page(session: requests.Session, page: int) -> dict:
+    """
+    请求指定页码，返回剥壳并解析后的 listInfo 字典。
+
+    接口返回是 JSONP（cb([{...}])），且首次请求会被 CDN 以 302 + Set-Cookie
+    做一次"cookie 挑战"；使用 requests.Session 可自动携带 cookie 并跟随重定向。
+
+    北交所接口偶发 500 或读超时（重试即成功），由 _get_with_retry 统一重试；
+    4xx 与 JSONP 解析失败不重试，直接暴露问题。
+    """
+    resp = _get_with_retry(
+        session,
+        API_URL,
+        params={"callback": "cb", "page": page, "pageSize": PAGE_SIZE},
+        what=f"新股接口（page={page}）",
+    )
+    return parse_jsonp(resp.text)
 
 
 def parse_jsonp(text: str) -> dict:
@@ -181,27 +209,16 @@ def fetch_trading_days(session: requests.Session, purchase_days: list[date]) -> 
     months = sorted({_month_key(day, offset) for day in purchase_days for offset in range(3)})
     trading_days: set[date] = set()
     for month in months:
-        # GitHub Actions 出口首次访问深交所偶发 Connection reset（重试即成功），
-        # 因此每个月份最多尝试 3 次；random 是缓存破坏参数，避免 CDN 命中异常缓存。
-        max_attempts = 3
-        for attempt in range(1, max_attempts + 1):
-            try:
-                resp = session.get(
-                    TRADING_CALENDAR_URL,
-                    params={"month": month, "random": f"{random.random():.16f}"},
-                    headers=TRADING_CALENDAR_HEADERS,
-                    timeout=TIMEOUT,
-                )
-                break
-            except (requests.ConnectionError, requests.Timeout) as exc:
-                if attempt == max_attempts:
-                    raise
-                print(
-                    f"[提示] 交易日历请求失败，第 {attempt} 次重试（{month}）：{exc}",
-                    file=sys.stderr,
-                )
-                sleep(attempt)
-        resp.raise_for_status()
+        # GitHub Actions 出口访问深交所偶发 Connection reset / Network is unreachable，
+        # 由 _get_with_retry 统一重试；random 是缓存破坏参数，每次尝试重新生成，
+        # 避免 CDN 命中异常缓存。
+        resp = _get_with_retry(
+            session,
+            TRADING_CALENDAR_URL,
+            params=lambda: {"month": month, "random": f"{random.random():.16f}"},
+            headers=TRADING_CALENDAR_HEADERS,
+            what=f"交易日历（{month}）",
+        )
         try:
             payload = resp.json()
         except ValueError as exc:
